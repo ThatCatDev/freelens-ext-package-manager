@@ -103,6 +103,11 @@ export interface FreelensExtensionMetadata {
   freelens?: string;
 }
 
+export interface InstalledExtension {
+  name: string;
+  version: string;
+}
+
 export interface ExtensionPackage {
   repo: GitHubRepo;
   metadata?: FreelensExtensionMetadata;

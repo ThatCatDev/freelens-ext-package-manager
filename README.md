@@ -15,6 +15,8 @@ A Freelens extension for package management.
 - Browse and manage Freelens extensions
 - View extension details including version information, repository, and dependencies
 - Install and uninstall extensions directly from the UI
+- Install from pre-built releases (recommended)
+- Optional: Install from source code (requires pnpm/npm, experimental)
 
 ## Documentation
 
@@ -26,7 +28,7 @@ A Freelens extension for package management.
 
 ## Install
 
-### From Release
+### From Release (Recommended)
 
 Download the latest `package-manager-{version}.tgz` file from the [Releases page](../../releases).
 
@@ -38,6 +40,35 @@ In Freelens:
 ### From Source
 
 See "Build from the source" section below to build and install this extension locally.
+
+## Using the Extension
+
+Once installed, the Package Manager extension adds two new sections to Freelens Preferences:
+
+1. **Extension Manager**: Browse and install Freelens extensions from GitHub
+2. **Extension Manager Settings**: Configure installation options
+
+### Installing Extensions
+
+By default, extensions can only be installed from **pre-built releases** (`.tgz` files). This is the recommended approach as it:
+- Works in all environments (including sandboxed Electron)
+- Doesn't require build tools
+- Is faster (no compilation needed)
+
+### Installing from Source (Optional, Experimental)
+
+If an extension doesn't have a pre-built release, you can optionally enable "Install from Source":
+
+1. Open Freelens Preferences
+2. Navigate to **Extension Manager Settings**
+3. Enable "Install from Source (Experimental)"
+
+**Requirements:**
+- `pnpm` or `npm` must be available in your system PATH
+- May not work in sandboxed Electron environments
+- Installation takes longer as it builds the extension from source
+
+**Note:** If you're on Windows and encounter errors about missing pnpm/npm even though they're installed, this is likely due to Electron's sandbox preventing access to system binaries. In this case, disable the option and use pre-built releases only.
 
 ## Build from the source
 

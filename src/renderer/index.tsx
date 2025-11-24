@@ -5,6 +5,8 @@
 
 import { Renderer } from "@freelensapp/extensions";
 import { PackageManagerPage } from "./components/package-manager-page";
+import { SettingsPreference } from "./components/settings-preference";
+import { SettingsStore } from "../common/settings-store";
 
 export class PackageManagerIpcRenderer extends Renderer.Ipc {
   constructor(extension: Renderer.LensExtension) {
@@ -14,8 +16,8 @@ export class PackageManagerIpcRenderer extends Renderer.Ipc {
   /**
    * Install extension from GitHub repository or release
    */
-  async install(repoUrl: string, repoName: string, releaseUrl?: string): Promise<{ success: boolean; error?: string; tarballPath?: string }> {
-    return this.invoke("install", repoUrl, repoName, releaseUrl);
+  async install(repoUrl: string, repoName: string, releaseUrl?: string, allowSourceInstall?: boolean): Promise<{ success: boolean; error?: string; tarballPath?: string }> {
+    return this.invoke("install", repoUrl, repoName, releaseUrl, allowSourceInstall);
   }
 
   /**
@@ -26,16 +28,27 @@ export class PackageManagerIpcRenderer extends Renderer.Ipc {
   }
 
   /**
-   * Get list of installed extension names
+   * Get list of installed extensions with their versions
    */
-  async getInstalledExtensions(): Promise<string[]> {
+  async getInstalledExtensions(): Promise<Array<{ name: string; version: string }>> {
     return this.invoke("get-installed");
+  }
+
+  /**
+   * Update extension to a newer version
+   */
+  async update(repoUrl: string, repoName: string, releaseUrl?: string, allowSourceInstall?: boolean): Promise<{ success: boolean; error?: string; tarballPath?: string }> {
+    return this.invoke("update", repoUrl, repoName, releaseUrl, allowSourceInstall);
   }
 }
 
 export default class PackageManagerRenderer extends Renderer.LensExtension {
   async onActivate() {
     console.log("[PACKAGE-MANAGER] Renderer process activated");
+
+    // Load settings store
+    SettingsStore.getInstanceOrCreate().loadExtension(this);
+    console.log("[PACKAGE-MANAGER] Settings store loaded");
 
     // Create IPC instance for communication with main process
     const ipc = PackageManagerIpcRenderer.createInstance(this);
@@ -69,6 +82,8 @@ export default class PackageManagerRenderer extends Renderer.LensExtension {
 
   async onDeactivate() {
     console.log("[PACKAGE-MANAGER] Renderer process deactivated");
+    // Reset store instance
+    SettingsStore.resetInstance();
   }
 
   appPreferences = [
@@ -77,6 +92,13 @@ export default class PackageManagerRenderer extends Renderer.LensExtension {
       components: {
         Hint: () => <>Search and install Freelens extensions from GitHub</>,
         Input: () => <PackageManagerPage />,
+      },
+    },
+    {
+      title: "Extension Manager Settings",
+      components: {
+        Hint: () => <>Configure package manager options</>,
+        Input: () => <SettingsPreference />,
       },
     },
   ];

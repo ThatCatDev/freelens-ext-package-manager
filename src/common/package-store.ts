@@ -50,12 +50,13 @@ export class PackageStore {
     this.filterQuery = query;
   }
 
-  setSearchResults(result: SearchResult, installedExtensions: string[] = []) {
+  setSearchResults(result: SearchResult, installedExtensions: Array<{ name: string; version: string }> = []) {
     this.totalCount = result.total_count;
+    const installedNames = installedExtensions.map(ext => ext.name);
     this.allPackages = result.items.map((repo) => ({
       repo,
       // Check if packageJsonName exists in installed extensions
-      isInstalled: repo.packageJsonName ? installedExtensions.includes(repo.packageJsonName) : false,
+      isInstalled: repo.packageJsonName ? installedNames.includes(repo.packageJsonName) : false,
       isInstalling: false,
     }));
   }

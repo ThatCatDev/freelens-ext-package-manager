@@ -81,11 +81,16 @@ export class InstallService {
 
   /**
    * Install extension from GitHub repository or release
+   * @param repoUrl - The GitHub repository URL
+   * @param repoName - The repository name
+   * @param releaseUrl - Optional URL to a pre-built .tgz release file
+   * @param allowSourceInstall - Whether to allow building from source (default: false)
    */
   async installFromGitHub(
     repoUrl: string,
     repoName: string,
     releaseUrl?: string,
+    allowSourceInstall = false,
   ): Promise<{ success: boolean; error?: string; tarballPath?: string }> {
     console.log(`[PACKAGE-MANAGER] installFromGitHub called`);
     console.log(`[PACKAGE-MANAGER]   repoUrl: ${repoUrl}`);
@@ -127,6 +132,14 @@ export class InstallService {
       }
 
       else {
+        // No release URL provided - check if source install is allowed
+        if (!allowSourceInstall) {
+          throw new Error(
+            "No pre-built release available for this extension. " +
+            "To install from source code, enable 'Install from Source' in Extension Manager Settings."
+          );
+        }
+
         // Extract owner and repo from URL (e.g., https://github.com/owner/repo)
         console.log(`[PACKAGE-MANAGER] Installing from source (no release URL)`);
         const urlParts = repoUrl.split("/");
@@ -193,26 +206,41 @@ export class InstallService {
 
       // Only build if installing from source (not from release)
       if (!isFromRelease) {
-        // Check if pnpm is available
-        console.log(`[PACKAGE-MANAGER] Checking for pnpm...`);
+        console.log(`[PACKAGE-MANAGER] Installing from source - checking for package manager...`);
+
+        // Try pnpm first, then npm
+        let packageManager = "pnpm";
         try {
           const pnpmVersion = await execAsync("pnpm --version");
           console.log(`[PACKAGE-MANAGER] pnpm version: ${pnpmVersion.stdout.trim()}`);
         } catch {
-          throw new Error("pnpm is not installed. Please install pnpm first: npm install -g pnpm");
+          console.log(`[PACKAGE-MANAGER] pnpm not found, trying npm...`);
+          try {
+            const npmVersion = await execAsync("npm --version");
+            console.log(`[PACKAGE-MANAGER] npm version: ${npmVersion.stdout.trim()}`);
+            packageManager = "npm";
+          } catch {
+            throw new Error(
+              "Neither pnpm nor npm is available. " +
+              "This usually happens because Freelens runs in a sandboxed environment. " +
+              "Please disable 'Install from Source' in Extension Manager Settings " +
+              "and install from pre-built releases instead."
+            );
+          }
         }
 
         // Install dependencies in temp directory
-        console.log(`[PACKAGE-MANAGER] Installing dependencies...`);
-        const installResult = await execAsync("pnpm install", { cwd: tempDir });
+        console.log(`[PACKAGE-MANAGER] Installing dependencies with ${packageManager}...`);
+        const installResult = await execAsync(`${packageManager} install`, { cwd: tempDir });
         console.log(`[PACKAGE-MANAGER] Dependencies installed. Output: ${installResult.stdout.substring(0, 200)}`);
 
         // Build the extension in temp directory
         console.log(`[PACKAGE-MANAGER] Building extension...`);
-        const buildResult = await execAsync("pnpm build", { cwd: tempDir });
+        const buildCmd = packageManager === "pnpm" ? "pnpm build" : "npm run build";
+        const buildResult = await execAsync(buildCmd, { cwd: tempDir });
         console.log(`[PACKAGE-MANAGER] Build complete. Output: ${buildResult.stdout.substring(0, 200)}`);
       } else {
-        console.log(`[PACKAGE-MANAGER] Skipping build for release (already built)`);
+        console.log(`[PACKAGE-MANAGER] Installing from release (already built)`);
       }
 
       // Move from temp directory to final location
@@ -243,14 +271,14 @@ export class InstallService {
   }
 
   /**
-   * Get list of installed extension names by scanning ~/.freelens/extensions/
+   * Get list of installed extensions with their versions by scanning ~/.freelens/extensions/
    * This matches how Freelens itself detects installed extensions.
    * Freelens scans the directory and reads package.json from each subdirectory.
    */
-  async getInstalledExtensions(): Promise<string[]> {
+  async getInstalledExtensions(): Promise<Array<{ name: string; version: string }>> {
     try {
       const extensionsDir = this.getExtensionsDir(); // ~/.freelens/extensions
-      const installedNames: string[] = [];
+      const installedExtensions: Array<{ name: string; version: string }> = [];
 
       // Read all entries in the extensions directory
       const entries = await fs.readdir(extensionsDir, { withFileTypes: true });
@@ -269,8 +297,11 @@ export class InstallService {
 
             // If package.json has a name field, this is a valid extension
             if (packageJson.name) {
-              installedNames.push(packageJson.name);
-              console.log(`[PACKAGE-MANAGER] Found installed extension: ${packageJson.name} (${entry.name})`);
+              installedExtensions.push({
+                name: packageJson.name,
+                version: packageJson.version || "unknown",
+              });
+              console.log(`[PACKAGE-MANAGER] Found installed extension: ${packageJson.name} v${packageJson.version} (${entry.name})`);
             }
           } catch (error) {
             // Skip directories without valid package.json
@@ -279,8 +310,8 @@ export class InstallService {
         }
       }
 
-      console.log(`[PACKAGE-MANAGER] Total installed extensions:`, installedNames);
-      return installedNames;
+      console.log(`[PACKAGE-MANAGER] Total installed extensions:`, installedExtensions.length);
+      return installedExtensions;
     } catch (error) {
       console.error(`[PACKAGE-MANAGER] Could not read extensions directory:`, error);
       return [];
@@ -304,6 +335,24 @@ export class InstallService {
       // Linux
       return path.join(homeDir, ".config", "Freelens", "extension-store");
     }
+  }
+
+  /**
+   * Update extension to a newer version
+   * This is a convenience method that reinstalls the extension with the new release
+   * @param repoUrl - The GitHub repository URL
+   * @param repoName - The repository name
+   * @param releaseUrl - URL to the new release .tgz file
+   * @param allowSourceInstall - Whether to allow building from source
+   */
+  async updateExtension(
+    repoUrl: string,
+    repoName: string,
+    releaseUrl?: string,
+    allowSourceInstall = false,
+  ): Promise<{ success: boolean; error?: string; tarballPath?: string }> {
+    console.log(`[PACKAGE-MANAGER] Updating extension: ${repoName}`);
+    return this.installFromGitHub(repoUrl, repoName, releaseUrl, allowSourceInstall);
   }
 
   /**
