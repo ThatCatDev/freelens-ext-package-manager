@@ -4,7 +4,7 @@
  */
 
 import { Common } from "@freelensapp/extensions";
-import { makeObservable, observable } from "mobx";
+import { observable } from "mobx";
 
 export interface PackageManagerSettings {
   enableInstallFromSource: boolean;
@@ -20,8 +20,6 @@ export class SettingsStore extends Common.Store.ExtensionStore<PackageManagerSet
         enableInstallFromSource: false,
       },
     });
-    console.log("[PACKAGE-MANAGER-SETTINGS-STORE] constructor");
-    makeObservable(this);
   }
 
   // Called when loading persisted data

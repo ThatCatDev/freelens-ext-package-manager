@@ -1,6 +1,7 @@
-import { makeObservable, observable, action, computed } from "mobx";
-import type { ExtensionPackage, SearchResult } from "./types";
+import { action, computed, makeObservable, observable } from "mobx";
 import { fuzzyScore } from "./fuzzy-search";
+
+import type { ExtensionPackage, SearchResult } from "./types";
 
 export class PackageStore {
   allPackages: ExtensionPackage[] = [];
@@ -52,7 +53,7 @@ export class PackageStore {
 
   setSearchResults(result: SearchResult, installedExtensions: Array<{ name: string; version: string }> = []) {
     this.totalCount = result.total_count;
-    const installedNames = installedExtensions.map(ext => ext.name);
+    const installedNames = installedExtensions.map((ext) => ext.name);
     this.allPackages = result.items.map((repo) => ({
       repo,
       // Check if packageJsonName exists in installed extensions
