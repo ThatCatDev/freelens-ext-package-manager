@@ -1,3 +1,15 @@
+# [2.0.0](https://github.com/ThatCatDev/freelens-ext-package-manager/compare/v1.1.0...v2.0.0) (2026-11-30)
+
+
+* feat!: require Freelens 2 ([8e621f3](https://github.com/ThatCatDev/freelens-ext-package-manager/commit/8e621f34510a38162f187714992e106ba92ff710))
+
+
+### BREAKING CHANGES
+
+* requires Freelens >= 2.0.0.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
 # [1.1.0](https://github.com/ThatCatDev/freelens-ext-package-manager/compare/v1.0.0...v1.1.0) (2025-11-24)
 
 
