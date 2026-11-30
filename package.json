@@ -1,6 +1,6 @@
 {
   "name": "package-manager",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "A Freelens extension for package management",
   "repository": {
     "type": "git",

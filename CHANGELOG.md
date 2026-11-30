@@ -1,3 +1,10 @@
+## [2.0.1](https://github.com/ThatCatDev/freelens-ext-package-manager/compare/v2.0.0...v2.0.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* show new releases before the package index catches up ([#2](https://github.com/ThatCatDev/freelens-ext-package-manager/issues/2)) ([17a7804](https://github.com/ThatCatDev/freelens-ext-package-manager/commit/17a78045de090907d5907252d328ba11f8c58056))
+
 # [2.0.0](https://github.com/ThatCatDev/freelens-ext-package-manager/compare/v1.1.0...v2.0.0) (2026-11-30)
 
 
