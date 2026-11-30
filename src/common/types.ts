@@ -85,7 +85,7 @@ export interface PackageRepoDetail {
     type: string;
     createdAt: string;
   }>;
-  latestRelease: any;
+  latestRelease: PackageRepoDetail["releases"][number] | null;
   totalReleases: number;
   hasTarFiles: boolean;
   lastScanned: string;

@@ -21,7 +21,7 @@ export const PackageManagerPage = observer(() => {
       try {
         const packageRepoUrl = "https://raw.githubusercontent.com/ThatCatDev/package-repo/main/packages/index.json";
 
-        const response = await fetch(packageRepoUrl);
+        const response = await fetch(packageRepoUrl, { cache: "no-cache" });
         if (!response.ok) {
           throw new Error(`Failed to fetch packages: ${response.statusText}`);
         }
