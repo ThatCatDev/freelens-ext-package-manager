@@ -1,406 +1,350 @@
-import { exec } from "node:child_process";
-import { promisify } from "node:util";
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import * as fs from "node:fs/promises";
-import * as https from "node:https";
+import { promisify } from "node:util";
 import * as tar from "tar";
+import {
+  buildDirectoryName,
+  extensionDirectory,
+  extensionStoreDirectory,
+  isValidPackageName,
+  isValidVersion,
+  parseBuildDirectoryName,
+  parseChecksumSidecar,
+} from "./install-layout";
 
-const execAsync = promisify(exec);
+import type { InstalledExtensionInfo, InstallResult } from "../common/types";
+
+const execFileAsync = promisify(execFile);
+
+export type Fetch = typeof fetch;
+
+export interface InstallServiceOptions {
+  /** `<userData>/extensions`, the root of Freelens v2's managed installs. */
+  extensionsRoot: string;
+  /** `<userData>`, where the host keeps the `extension-store` of every extension. */
+  userDataDirectory: string;
+  /** The host's proxy-aware `fetch` (`Main.Util.fetch`). */
+  fetch: Fetch;
+  /** Where downloads are unpacked before they are moved into place. */
+  tempDirectory?: string;
+}
+
+const userAgent = "Freelens-Package-Manager";
 
 export class InstallService {
-  /**
-   * Get the Freelens extensions directory
-   * Freelens loads extensions from ~/.freelens/extensions/
-   */
-  private getExtensionsDir(): string {
-    return path.join(os.homedir(), ".freelens", "extensions");
+  constructor(private readonly options: InstallServiceOptions) {}
+
+  private get tempDirectory() {
+    return this.options.tempDirectory ?? os.tmpdir();
+  }
+
+  private async download(url: string): Promise<Buffer> {
+    const response = await this.options.fetch(url, { headers: { "User-Agent": userAgent }, redirect: "follow" });
+
+    if (!response.ok) {
+      throw new Error(`Failed to download ${url}: HTTP ${response.status}`);
+    }
+
+    return Buffer.from(await response.arrayBuffer());
   }
 
   /**
-   * Sanitize extension name following Freelens convention
-   * Removes @ and replaces / with --
-   * Example: @thatcatdev/k-menu → thatcatdev--k-menu
+   * The SHA-256 a `.sha256` sidecar next to `url` publishes, as Freelens v2's
+   * own installer looks for it, or undefined when there is no sidecar.
    */
-  private sanitizeExtensionName(name: string): string {
-    return name.replace("@", "").replace("/", "--");
-  }
-
-  /**
-   * Download file from URL using https module
-   */
-  private async downloadFile(url: string, destPath: string): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const file = require("fs").createWriteStream(destPath);
-
-      https.get(url, (response) => {
-        // Follow redirects
-        if (response.statusCode === 301 || response.statusCode === 302) {
-          const redirectUrl = response.headers.location;
-          if (redirectUrl) {
-            file.close();
-            require("fs").unlinkSync(destPath);
-            this.downloadFile(redirectUrl, destPath).then(resolve).catch(reject);
-            return;
-          }
-        }
-
-        if (response.statusCode !== 200) {
-          file.close();
-          require("fs").unlinkSync(destPath);
-          reject(new Error(`Failed to download: ${response.statusCode}`));
-          return;
-        }
-
-        response.pipe(file);
-
-        file.on("finish", () => {
-          file.close();
-          resolve();
-        });
-      }).on("error", (err) => {
-        file.close();
-        require("fs").unlinkSync(destPath);
-        reject(err);
-      });
-    });
-  }
-
-  /**
-   * Extract tarball to directory
-   */
-  private async extractTarball(archivePath: string, destDir: string): Promise<void> {
-    await fs.mkdir(destDir, { recursive: true });
-
-    await tar.extract({
-      file: archivePath,
-      cwd: destDir,
-      strip: 1, // Strip the top-level directory from the archive
-    });
-  }
-
-  /**
-   * Install extension from GitHub repository or release
-   * @param repoUrl - The GitHub repository URL
-   * @param repoName - The repository name
-   * @param releaseUrl - Optional URL to a pre-built .tgz release file
-   * @param allowSourceInstall - Whether to allow building from source (default: false)
-   */
-  async installFromGitHub(
-    repoUrl: string,
-    repoName: string,
-    releaseUrl?: string,
-    allowSourceInstall = false,
-  ): Promise<{ success: boolean; error?: string; tarballPath?: string }> {
-    console.log(`[PACKAGE-MANAGER] installFromGitHub called`);
-    console.log(`[PACKAGE-MANAGER]   repoUrl: ${repoUrl}`);
-    console.log(`[PACKAGE-MANAGER]   repoName: ${repoName}`);
-    console.log(`[PACKAGE-MANAGER]   releaseUrl: ${releaseUrl}`);
-
-    let tempArchivePath: string | null = null;
+  private async fetchPublishedChecksum(url: string): Promise<string | undefined> {
+    let response: Response;
 
     try {
-      const extensionsDir = this.getExtensionsDir();
-      console.log(`[PACKAGE-MANAGER] Extensions directory: ${extensionsDir}`);
+      response = await this.options.fetch(`${url}.sha256`, {
+        headers: { "User-Agent": userAgent },
+        redirect: "follow",
+      });
+    } catch {
+      return undefined;
+    }
 
-      // Create a temporary directory to extract and inspect the extension
-      const tempDir = path.join(os.tmpdir(), `freelens-ext-temp-${Date.now()}`);
-      await fs.mkdir(tempDir, { recursive: true });
+    if (!response.ok) {
+      return undefined;
+    }
 
-      let isFromRelease = false;
+    const fileName = path.posix.basename(new URL(url).pathname);
 
-      // If release URL is provided, download from release
-      if (releaseUrl) {
-        console.log(`[PACKAGE-MANAGER] Installing from release: ${releaseUrl}`);
-        tempArchivePath = path.join(os.tmpdir(), `${repoName}-${Date.now()}.tgz`);
-        console.log(`[PACKAGE-MANAGER] Temp archive path: ${tempArchivePath}`);
+    return parseChecksumSidecar(await response.text(), fileName);
+  }
 
-        console.log(`[PACKAGE-MANAGER] Downloading file...`);
-        await this.downloadFile(releaseUrl, tempArchivePath);
-        console.log(`[PACKAGE-MANAGER] Download complete`);
+  private async extractTarball(archive: Buffer, destination: string): Promise<void> {
+    const archivePath = path.join(this.tempDirectory, `freelens-pm-${process.pid}-${Date.now()}.tgz`);
 
-        console.log(`[PACKAGE-MANAGER] Extracting tarball to temp directory...`);
-        await this.extractTarball(tempArchivePath, tempDir);
-        console.log(`[PACKAGE-MANAGER] Extraction complete`);
+    await fs.writeFile(archivePath, archive);
 
-        console.log(`[PACKAGE-MANAGER] Cleaning up temp file...`);
-        await fs.unlink(tempArchivePath);
-        tempArchivePath = null;
-        console.log(`[PACKAGE-MANAGER] Cleanup complete`);
+    try {
+      await fs.mkdir(destination, { recursive: true });
+      // npm tarballs keep everything below "package/", GitHub archives below
+      // "<repo>-<ref>/": strip the top-level directory either way.
+      await tar.extract({ file: archivePath, cwd: destination, strip: 1 });
+    } finally {
+      await fs.rm(archivePath, { force: true });
+    }
+  }
 
-        isFromRelease = true;
-      }
-
-      else {
-        // No release URL provided - check if source install is allowed
-        if (!allowSourceInstall) {
-          throw new Error(
-            "No pre-built release available for this extension. " +
-            "To install from source code, enable 'Install from Source' in Extension Manager Settings."
-          );
-        }
-
-        // Extract owner and repo from URL (e.g., https://github.com/owner/repo)
-        console.log(`[PACKAGE-MANAGER] Installing from source (no release URL)`);
-        const urlParts = repoUrl.split("/");
-        const owner = urlParts[urlParts.length - 2];
-        const repo = urlParts[urlParts.length - 1];
-        console.log(`[PACKAGE-MANAGER] Owner: ${owner}, Repo: ${repo}`);
-
-        // Try downloading archive from GitHub (try main first, then master)
-        tempArchivePath = path.join(os.tmpdir(), `${repoName}-${Date.now()}.tar.gz`);
-        let archiveUrl = `https://github.com/${owner}/${repo}/archive/refs/heads/main.tar.gz`;
-        console.log(`[PACKAGE-MANAGER] Temp archive path: ${tempArchivePath}`);
-
-        console.log(`[PACKAGE-MANAGER] Downloading ${archiveUrl}`);
-        try {
-          await this.downloadFile(archiveUrl, tempArchivePath);
-          console.log(`[PACKAGE-MANAGER] Download complete (main branch)`);
-        } catch (error) {
-          // Try master branch if main fails
-          console.log(`[PACKAGE-MANAGER] Main branch not found, trying master...`);
-          archiveUrl = `https://github.com/${owner}/${repo}/archive/refs/heads/master.tar.gz`;
-          console.log(`[PACKAGE-MANAGER] Downloading ${archiveUrl}`);
-          await this.downloadFile(archiveUrl, tempArchivePath);
-          console.log(`[PACKAGE-MANAGER] Download complete (master branch)`);
-        }
-
-        // Extract archive
-        console.log(`[PACKAGE-MANAGER] Extracting to temp directory`);
-        await this.extractTarball(tempArchivePath, tempDir);
-        console.log(`[PACKAGE-MANAGER] Extraction complete`);
-
-        // Clean up temp file
-        console.log(`[PACKAGE-MANAGER] Cleaning up temp file...`);
-        await fs.unlink(tempArchivePath);
-        tempArchivePath = null;
-        console.log(`[PACKAGE-MANAGER] Cleanup complete`);
-      }
-
-      // Read package.json to get the extension name
-      console.log(`[PACKAGE-MANAGER] Reading package.json from temp directory...`);
-      const packageJsonPath = path.join(tempDir, "package.json");
-      const packageJson = JSON.parse(await fs.readFile(packageJsonPath, "utf-8"));
-      const extensionName = packageJson.name;
-      console.log(`[PACKAGE-MANAGER] Extension name from package.json: ${extensionName}`);
-
-      // Create the sanitized directory name
-      const sanitizedName = this.sanitizeExtensionName(extensionName);
-      const targetDir = path.join(extensionsDir, sanitizedName);
-      console.log(`[PACKAGE-MANAGER] Target directory: ${targetDir}`);
-
-      // Remove existing installation if it exists (must do this BEFORE building)
-      try {
-        const exists = await fs.access(targetDir).then(() => true).catch(() => false);
-        if (exists) {
-          console.log(`[PACKAGE-MANAGER] Removing existing installation at ${targetDir}`);
-          await execAsync(`rm -rf "${targetDir}"`);
-          console.log(`[PACKAGE-MANAGER] Removed existing installation`);
-        } else {
-          console.log(`[PACKAGE-MANAGER] No existing installation to remove`);
-        }
-      } catch (error) {
-        console.error(`[PACKAGE-MANAGER] Error removing existing installation:`, error);
+  /**
+   * Moves a directory, also across file systems: the temporary directory and
+   * the user data directory are often on different ones on Linux.
+   */
+  private async move(source: string, destination: string): Promise<void> {
+    try {
+      await fs.rename(source, destination);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EXDEV") {
         throw error;
       }
 
-      // Only build if installing from source (not from release)
-      if (!isFromRelease) {
-        console.log(`[PACKAGE-MANAGER] Installing from source - checking for package manager...`);
-
-        // Try pnpm first, then npm
-        let packageManager = "pnpm";
-        try {
-          const pnpmVersion = await execAsync("pnpm --version");
-          console.log(`[PACKAGE-MANAGER] pnpm version: ${pnpmVersion.stdout.trim()}`);
-        } catch {
-          console.log(`[PACKAGE-MANAGER] pnpm not found, trying npm...`);
-          try {
-            const npmVersion = await execAsync("npm --version");
-            console.log(`[PACKAGE-MANAGER] npm version: ${npmVersion.stdout.trim()}`);
-            packageManager = "npm";
-          } catch {
-            throw new Error(
-              "Neither pnpm nor npm is available. " +
-              "This usually happens because Freelens runs in a sandboxed environment. " +
-              "Please disable 'Install from Source' in Extension Manager Settings " +
-              "and install from pre-built releases instead."
-            );
-          }
-        }
-
-        // Install dependencies in temp directory
-        console.log(`[PACKAGE-MANAGER] Installing dependencies with ${packageManager}...`);
-        const installResult = await execAsync(`${packageManager} install`, { cwd: tempDir });
-        console.log(`[PACKAGE-MANAGER] Dependencies installed. Output: ${installResult.stdout.substring(0, 200)}`);
-
-        // Build the extension in temp directory
-        console.log(`[PACKAGE-MANAGER] Building extension...`);
-        const buildCmd = packageManager === "pnpm" ? "pnpm build" : "npm run build";
-        const buildResult = await execAsync(buildCmd, { cwd: tempDir });
-        console.log(`[PACKAGE-MANAGER] Build complete. Output: ${buildResult.stdout.substring(0, 200)}`);
-      } else {
-        console.log(`[PACKAGE-MANAGER] Installing from release (already built)`);
-      }
-
-      // Move from temp directory to final location
-      console.log(`[PACKAGE-MANAGER] Moving extension to final location...`);
-      await fs.rename(tempDir, targetDir);
-      console.log(`[PACKAGE-MANAGER] Extension moved successfully`);
-
-      console.log(`[PACKAGE-MANAGER] Successfully installed ${extensionName}`);
-      console.log(`[PACKAGE-MANAGER] Extension installed to: ${targetDir}`);
-      console.log(`[PACKAGE-MANAGER] ⚠️  Restart Freelens to load the extension`);
-
-      return { success: true };
-    } catch (error) {
-      // Clean up temp file if it exists
-      if (tempArchivePath) {
-        try {
-          await fs.unlink(tempArchivePath);
-        } catch {
-          // Ignore cleanup errors
-        }
-      }
-
-      const errorMessage =
-        error instanceof Error ? error.message : "Unknown error";
-      console.error(`[PACKAGE-MANAGER] Installation failed:`, errorMessage);
-      return { success: false, error: errorMessage };
+      await fs.cp(source, destination, { recursive: true, verbatimSymlinks: true });
+      await fs.rm(source, { recursive: true, force: true });
     }
   }
 
-  /**
-   * Get list of installed extensions with their versions by scanning ~/.freelens/extensions/
-   * This matches how Freelens itself detects installed extensions.
-   * Freelens scans the directory and reads package.json from each subdirectory.
-   */
-  async getInstalledExtensions(): Promise<Array<{ name: string; version: string }>> {
-    try {
-      const extensionsDir = this.getExtensionsDir(); // ~/.freelens/extensions
-      const installedExtensions: Array<{ name: string; version: string }> = [];
+  private async buildFromSource(directory: string): Promise<void> {
+    let packageManager: "pnpm" | "npm" | undefined;
 
-      // Read all entries in the extensions directory
-      const entries = await fs.readdir(extensionsDir, { withFileTypes: true });
-
-      for (const entry of entries) {
-        // Skip hidden files/directories
-        if (entry.name.startsWith(".")) {
-          continue;
-        }
-
-        if (entry.isDirectory()) {
-          try {
-            // Try to read package.json from this directory
-            const packageJsonPath = path.join(extensionsDir, entry.name, "package.json");
-            const packageJson = JSON.parse(await fs.readFile(packageJsonPath, "utf-8"));
-
-            // If package.json has a name field, this is a valid extension
-            if (packageJson.name) {
-              installedExtensions.push({
-                name: packageJson.name,
-                version: packageJson.version || "unknown",
-              });
-              console.log(`[PACKAGE-MANAGER] Found installed extension: ${packageJson.name} v${packageJson.version} (${entry.name})`);
-            }
-          } catch (error) {
-            // Skip directories without valid package.json
-            console.warn(`[PACKAGE-MANAGER] Skipping directory without valid package.json: ${entry.name}`);
-          }
-        }
+    for (const candidate of ["pnpm", "npm"] as const) {
+      try {
+        await execFileAsync(candidate, ["--version"], { shell: process.platform === "win32" });
+        packageManager = candidate;
+        break;
+      } catch {
+        // try the next one
       }
-
-      console.log(`[PACKAGE-MANAGER] Total installed extensions:`, installedExtensions.length);
-      return installedExtensions;
-    } catch (error) {
-      console.error(`[PACKAGE-MANAGER] Could not read extensions directory:`, error);
-      return [];
     }
-  }
 
-  /**
-   * Get the extension-store directory where extension preferences are saved
-   */
-  private getExtensionStoreDir(): string {
-    const extensionsDir = this.getExtensionsDir(); // ~/.freelens/extensions
-    const freelensDir = path.dirname(extensionsDir); // ~/.freelens
-    const homeDir = path.dirname(freelensDir); // ~
-
-    // Platform-specific Freelens data directory
-    if (process.platform === "darwin") {
-      return path.join(homeDir, "Library", "Application Support", "Freelens", "extension-store");
-    } else if (process.platform === "win32") {
-      return path.join(homeDir, "AppData", "Roaming", "Freelens", "extension-store");
-    } else {
-      // Linux
-      return path.join(homeDir, ".config", "Freelens", "extension-store");
+    if (!packageManager) {
+      throw new Error(
+        "Neither pnpm nor npm is available. " +
+          "Freelens may not see your shell's PATH; disable 'Install from Source' in the " +
+          "Extension Manager settings and install from pre-built releases instead.",
+      );
     }
+
+    const run = (args: string[]) =>
+      execFileAsync(packageManager, args, {
+        cwd: directory,
+        shell: process.platform === "win32",
+        maxBuffer: 64 * 1024 * 1024,
+      });
+
+    console.log(`[PACKAGE-MANAGER] Installing dependencies with ${packageManager}`);
+    await run(["install"]);
+    console.log("[PACKAGE-MANAGER] Building the extension");
+    await run(["run", "build"]);
   }
 
-  /**
-   * Update extension to a newer version
-   * This is a convenience method that reinstalls the extension with the new release
-   * @param repoUrl - The GitHub repository URL
-   * @param repoName - The repository name
-   * @param releaseUrl - URL to the new release .tgz file
-   * @param allowSourceInstall - Whether to allow building from source
-   */
-  async updateExtension(
-    repoUrl: string,
-    repoName: string,
-    releaseUrl?: string,
-    allowSourceInstall = false,
-  ): Promise<{ success: boolean; error?: string; tarballPath?: string }> {
-    console.log(`[PACKAGE-MANAGER] Updating extension: ${repoName}`);
-    return this.installFromGitHub(repoUrl, repoName, releaseUrl, allowSourceInstall);
-  }
+  private async downloadSource(repoUrl: string): Promise<Buffer> {
+    const [owner, repo] = new URL(repoUrl).pathname.split("/").filter(Boolean);
 
-  /**
-   * Uninstall extension
-   * Note: extensionName should be the package name (e.g., @thatcatdev/k-menu)
-   * which will be sanitized to the directory name (e.g., thatcatdev--k-menu)
-   */
-  async uninstall(
-    extensionName: string,
-  ): Promise<{ success: boolean; error?: string }> {
-    try {
-      const extensionsDir = this.getExtensionsDir();
-      const sanitizedName = this.sanitizeExtensionName(extensionName);
-      const targetDir = path.join(extensionsDir, sanitizedName);
+    if (!owner || !repo) {
+      throw new Error(`Not a GitHub repository URL: ${repoUrl}`);
+    }
 
-      console.log(`[PACKAGE-MANAGER] Uninstalling ${extensionName} from ${targetDir}`);
+    let lastError: unknown;
 
-      // Remove extension directory
-      await execAsync(`rm -rf "${targetDir}"`);
-      console.log(`[PACKAGE-MANAGER] Extension directory removed`);
-
-      // Remove extension store data (preferences, etc.)
-      const extensionStoreDir = this.getExtensionStoreDir();
-      const storeDir = path.join(extensionStoreDir, extensionName);
-      console.log(`[PACKAGE-MANAGER] Removing extension store from ${storeDir}`);
+    for (const branch of ["main", "master"]) {
+      const archiveUrl = `https://github.com/${owner}/${repo}/archive/refs/heads/${branch}.tar.gz`;
 
       try {
-        const storeExists = await fs.access(storeDir).then(() => true).catch(() => false);
-        if (storeExists) {
-          await execAsync(`rm -rf "${storeDir}"`);
-          console.log(`[PACKAGE-MANAGER] Extension store removed`);
-        } else {
-          console.log(`[PACKAGE-MANAGER] No extension store to remove`);
-        }
+        console.log(`[PACKAGE-MANAGER] Downloading ${archiveUrl}`);
+        return await this.download(archiveUrl);
       } catch (error) {
-        console.warn(`[PACKAGE-MANAGER] Could not remove extension store:`, error);
-        // Don't fail the uninstall if we can't remove the store
+        lastError = error;
+      }
+    }
+
+    throw lastError;
+  }
+
+  /**
+   * Installs an extension from a release tarball, or builds it from the
+   * default branch of its repository when there is no release and the user
+   * allowed source installs.
+   *
+   * The build lands at `<extensionsRoot>/<sanitized-name>/<version>-<digest8>/`,
+   * where Freelens discovers and adopts it. Any previous build of the same
+   * extension is removed first: the host prefers the build it has a record of,
+   * so a new build next to a recorded one would not be picked up.
+   */
+  async install(repoUrl: string, releaseUrl?: string, allowSourceInstall = false): Promise<InstallResult> {
+    const stagingDirectory = path.join(this.tempDirectory, `freelens-pm-staging-${process.pid}-${Date.now()}`);
+
+    try {
+      let archive: Buffer;
+      let checksumVerified = false;
+
+      if (releaseUrl) {
+        console.log(`[PACKAGE-MANAGER] Installing from release ${releaseUrl}`);
+        archive = await this.download(releaseUrl);
+
+        const published = await this.fetchPublishedChecksum(releaseUrl);
+        const actual = createHash("sha256").update(archive).digest("hex");
+
+        if (published) {
+          if (published !== actual) {
+            throw new Error(
+              `The download of ${releaseUrl} does not match its published SHA-256 checksum, so it was not installed`,
+            );
+          }
+
+          checksumVerified = true;
+        }
+      } else if (allowSourceInstall) {
+        console.log(`[PACKAGE-MANAGER] Installing from source of ${repoUrl}`);
+        archive = await this.downloadSource(repoUrl);
+      } else {
+        throw new Error(
+          "No pre-built release available for this extension. " +
+            "To install from source code, enable 'Install from Source' in the Extension Manager settings.",
+        );
       }
 
-      console.log(`[PACKAGE-MANAGER] Successfully uninstalled ${extensionName}`);
-      return { success: true };
+      await this.extractTarball(archive, stagingDirectory);
+
+      const manifest = JSON.parse(await fs.readFile(path.join(stagingDirectory, "package.json"), "utf-8"));
+
+      if (!isValidPackageName(manifest.name)) {
+        throw new Error(`The package.json of the extension has no valid name: ${JSON.stringify(manifest.name)}`);
+      }
+
+      if (!isValidVersion(manifest.version)) {
+        throw new Error(
+          `The package.json of ${manifest.name} has no valid version: ${JSON.stringify(manifest.version)}`,
+        );
+      }
+
+      if (!releaseUrl) {
+        await this.buildFromSource(stagingDirectory);
+      }
+
+      const digest = createHash("sha256").update(archive).digest("hex");
+      const targetParent = extensionDirectory(this.options.extensionsRoot, manifest.name);
+      const target = path.join(targetParent, buildDirectoryName(manifest.version, digest));
+
+      console.log(`[PACKAGE-MANAGER] Installing ${manifest.name}@${manifest.version} to ${target}`);
+      await fs.rm(targetParent, { recursive: true, force: true });
+      await fs.mkdir(targetParent, { recursive: true });
+      await this.move(stagingDirectory, target);
+
+      return { success: true, name: manifest.name, checksumVerified };
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : "Unknown error";
-      console.error(`[PACKAGE-MANAGER] Uninstallation failed:`, errorMessage);
-      return { success: false, error: errorMessage };
+      const message = error instanceof Error ? error.message : String(error);
+
+      console.error("[PACKAGE-MANAGER] Installation failed:", message);
+
+      return { success: false, error: message };
+    } finally {
+      await fs.rm(stagingDirectory, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+
+  /**
+   * The extensions below the managed root, as the host discovers them: either
+   * `<name>/<version>-<digest8>/` builds, the newest one counting, or an
+   * unpacked extension directly in `<name>/`. Development installs, which are
+   * registered in place elsewhere, are not listed.
+   */
+  async getInstalledExtensions(): Promise<InstalledExtensionInfo[]> {
+    const root = this.options.extensionsRoot;
+    const installed: InstalledExtensionInfo[] = [];
+    let entries: import("node:fs").Dirent[];
+
+    try {
+      entries = await fs.readdir(root, { withFileTypes: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        console.error("[PACKAGE-MANAGER] Could not read the extensions directory:", error);
+      }
+
+      return [];
+    }
+
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name.startsWith(".")) {
+        continue;
+      }
+
+      const directory = path.join(root, entry.name);
+      const manifest = (await readManifest(directory)) ?? (await readNewestBuildManifest(directory));
+
+      if (manifest) {
+        installed.push(manifest);
+      }
+    }
+
+    return installed;
+  }
+
+  /**
+   * Removes every build of the extension and its saved preferences. Freelens
+   * notices that the directory is gone and unloads the extension.
+   */
+  async uninstall(name: string): Promise<InstallResult> {
+    try {
+      if (!isValidPackageName(name)) {
+        throw new Error(`Not a valid extension name: ${JSON.stringify(name)}`);
+      }
+
+      await fs.rm(extensionDirectory(this.options.extensionsRoot, name), { recursive: true, force: true });
+      await fs
+        .rm(extensionStoreDirectory(this.options.userDataDirectory, name), { recursive: true, force: true })
+        .catch((error) => console.warn("[PACKAGE-MANAGER] Could not remove the extension store:", error));
+
+      return { success: true, name };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+
+      console.error("[PACKAGE-MANAGER] Uninstallation failed:", message);
+
+      return { success: false, error: message };
     }
   }
 }
 
-export const installService = new InstallService();
+async function readManifest(directory: string): Promise<InstalledExtensionInfo | undefined> {
+  try {
+    const manifest = JSON.parse(await fs.readFile(path.join(directory, "package.json"), "utf-8"));
+
+    return typeof manifest.name === "string"
+      ? { name: manifest.name, version: typeof manifest.version === "string" ? manifest.version : "unknown" }
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function readNewestBuildManifest(directory: string): Promise<InstalledExtensionInfo | undefined> {
+  let builds: string[];
+
+  try {
+    builds = (await fs.readdir(directory, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory() && parseBuildDirectoryName(entry.name))
+      .map((entry) => entry.name);
+  } catch {
+    return undefined;
+  }
+
+  // Newest modification first: a build is only ever superseded by a later one.
+  const withTimes = await Promise.all(
+    builds.map(async (build) => ({ build, mtime: (await fs.stat(path.join(directory, build))).mtimeMs })),
+  );
+
+  for (const { build } of withTimes.sort((a, b) => b.mtime - a.mtime)) {
+    const manifest = await readManifest(path.join(directory, build));
+
+    if (manifest) {
+      return manifest;
+    }
+  }
+
+  return undefined;
+}

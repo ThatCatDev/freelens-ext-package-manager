@@ -5,9 +5,11 @@ A Freelens extension for package management.
 ## Screenshots
 
 ### Package Manager List
+
 ![Package Manager List](./assets/package-manager-list.png)
 
 ### Package Details
+
 ![Package Details](./assets/package-manager-detail.png)
 
 ## Features
@@ -24,18 +26,18 @@ A Freelens extension for package management.
 
 ## Requirements
 
-- Freelens >= 1.6.0
+- Freelens >= 2.0.0. Freelens 2 changed the extension API, so version 1.x of
+  this extension is for Freelens 1.x only.
 
 ## Install
 
 ### From Release (Recommended)
 
-Download the latest `package-manager-{version}.tgz` file from the [Releases page](../../releases).
-
-In Freelens:
-1. Open Extensions (`Ctrl+Shift+E` / `Cmd+Shift+E`)
-2. Drag and drop the `.tgz` file into the Freelens window, or click to browse and select the file
-3. The extension will load and appear in the list of enabled extensions
+In Freelens, open Extensions (`Ctrl+Shift+E` / `Cmd+Shift+E`) and paste the
+URL of the latest `package-manager-{version}.tgz` from the
+[Releases page](../../releases), or download it and drop the file into the
+window. The release publishes a `.tgz.sha256` checksum next to the tarball, so
+Freelens verifies the download and enables the extension at once.
 
 ### From Source
 
@@ -50,7 +52,18 @@ Once installed, the Package Manager extension adds two new sections to Freelens 
 
 ### Installing Extensions
 
-By default, extensions can only be installed from **pre-built releases** (`.tgz` files). This is the recommended approach as it:
+By default, extensions can only be installed from **pre-built releases** (`.tgz` files). If the release publishes a
+`.tgz.sha256` checksum next to the tarball, the download is checked against it and refused when it does not match.
+
+Freelens picks up an installed, updated or removed extension by itself; no restart is needed. Freelens 2 does not
+let one extension install another as verified, so **a newly installed extension shows as disabled until you enable
+it on the Extensions page**. An update keeps the enabled state of the version it replaces.
+
+The details panel warns when the published release is built for another Freelens version (for example an extension
+still on `engines.freelens: ^1.x`): Freelens 2 does not load those.
+
+Installing from pre-built releases is the recommended approach as it:
+
 - Works in all environments (including sandboxed Electron)
 - Doesn't require build tools
 - Is faster (no compilation needed)
@@ -64,6 +77,7 @@ If an extension doesn't have a pre-built release, you can optionally enable "Ins
 3. Enable "Install from Source (Experimental)"
 
 **Requirements:**
+
 - `pnpm` or `npm` must be available in your system PATH
 - May not work in sandboxed Electron environments
 - Installation takes longer as it builds the extension from source
@@ -76,82 +90,34 @@ You can build the extension using this repository.
 
 ### Prerequisites
 
-Use [NVM](https://github.com/nvm-sh/nvm) or
-[mise-en-place](https://mise.jdx.dev/) or
-[windows-nvm](https://github.com/coreybutler/nvm-windows) to install the
-required Node.js version.
-
-From the root of this repository:
+Use [mise-en-place](https://mise.jdx.dev/) to install the pinned Node.js and pnpm (see `mise.toml`), or install
+Node.js from `.nvmrc` and pnpm yourself:
 
 ```sh
-nvm install
-# or
 mise install
-# or
-winget install CoreyButler.NVMforWindows
-nvm install 22.16.0
-nvm use 22.16.0
-```
-
-Install Pnpm:
-
-```sh
-corepack install
-# or
-curl -fsSL https://get.pnpm.io/install.sh | sh -
-# or
-winget install pnpm.pnpm
 ```
 
 ### Build extension
 
-Install dependencies:
-
 ```sh
 pnpm i
-```
-
-For production release (optimized bundle):
-
-```sh
-pnpm build:production
-pnpm pack
-```
-
-For development/testing (preserves module structure):
-
-```sh
 pnpm build
 pnpm pack
 ```
 
-Quick development build script (bumps prerelease version):
+`pnpm build` writes `dist/main.js`, `dist/renderer.js` and `dist/renderer.css`; `pnpm pack` makes the tarball in the
+current directory, which you can install from the Extensions page.
 
-```sh
-pnpm pack:dev
-```
+### Development loop
 
-### Install built extension
-
-The tarball for the extension will be placed in the current directory. In
-Freelens, navigate to the Extensions list and provide the path to the tarball
-to be loaded, or drag and drop the extension tarball into the Freelens window.
-After loading for a moment, the extension should appear in the list of enabled
-extensions.
-
-Alternatively, use the automated install script:
-
-```sh
-pnpm install:freelens
-```
-
-For active development with auto-rebuild:
+In Freelens, install this checkout's **directory** from the Extensions page. Freelens registers it in place as a
+development install. Then run:
 
 ```sh
 pnpm dev
 ```
 
-This creates a symlink to Freelens and watches for changes. Restart Freelens (`Cmd+R` / `Ctrl+R`) after each rebuild.
+Every rebuild reloads the extension in Freelens; there is nothing to restart.
 
 ### Check code statically
 
@@ -168,6 +134,8 @@ pnpm trunk:check
 and
 
 ```sh
+pnpm type:check
+pnpm test:unit
 pnpm build
 pnpm knip:check
 ```

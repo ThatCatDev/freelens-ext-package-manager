@@ -1,13 +1,39 @@
-import { useState, useEffect } from "react";
+import { Common, Renderer } from "@freelensapp/extensions";
 import { observer } from "mobx-react";
-import { Renderer } from "@freelensapp/extensions";
+import { useEffect, useState } from "react";
+import { isCompatibleWithFreelens } from "../../common/freelens-compatibility";
 import { packageStore } from "../../common/package-store";
 import { SettingsStore } from "../../common/settings-store";
-import { PackageManagerIpcRenderer } from "../index";
 import { isUpdateAvailable } from "../../common/version-compare";
+import { PackageManagerIpcRenderer } from "../index";
+
 import type { ExtensionPackage, PackageRepoDetail } from "../../common/types";
 
 const { Component } = Renderer;
+
+/**
+ * The release asset to install: the extension tarball, never the `.sha256`
+ * sidecar Freelens v2 extensions publish next to it.
+ */
+function findTarballUrl(details: PackageRepoDetail | null): string | undefined {
+  const assets: Array<{ name: string; downloadUrl: string }> = details?.latestRelease?.assets ?? [];
+
+  return assets.find((asset) => /\.(tgz|tar\.gz)$/i.test(asset.name))?.downloadUrl;
+}
+
+/**
+ * What to tell the user once a build is in place. Freelens v2 picks up the new
+ * directory by itself; a build it did not install from a verified source stays
+ * disabled until it is enabled on the Extensions page, and it keeps the enabled
+ * state of the build it replaced.
+ */
+function AfterInstallHint() {
+  return (
+    <p style={{ fontSize: "0.9em", opacity: 0.8 }}>
+      Freelens loads it in a moment. If it shows as disabled, enable it on the Extensions page.
+    </p>
+  );
+}
 
 const settingsStore = SettingsStore.getInstanceOrCreate<SettingsStore>();
 
@@ -59,7 +85,7 @@ export const ExtensionDetail = observer(({ pkg, onClose }: ExtensionDetailProps)
 
         // Find this extension in the installed list by matching the package name
         const extensionName = pkg.repo.packageJsonName || pkg.repo.name;
-        const installedExt = installed.find(ext => ext.name === extensionName);
+        const installedExt = installed.find((ext) => ext.name === extensionName);
 
         if (installedExt) {
           setInstalledVersion(installedExt.version);
@@ -90,18 +116,17 @@ export const ExtensionDetail = observer(({ pkg, onClose }: ExtensionDetailProps)
       const installType = releaseUrl ? "latest release" : "source";
       Component.Notifications.info(
         <div>
-          <p><strong>Installing {pkg.repo.name}</strong></p>
+          <p>
+            <strong>Installing {pkg.repo.name}</strong>
+          </p>
           <p>Installing from {installType}...</p>
-          <p style={{ fontSize: "0.9em", opacity: 0.8 }}>This may take a few minutes while we download, build, and install the extension.</p>
-        </div>
+          <p style={{ fontSize: "0.9em", opacity: 0.8 }}>
+            This may take a few minutes while we download, build, and install the extension.
+          </p>
+        </div>,
       );
 
-      const result = await ipc.install(
-        pkg.repo.html_url,
-        pkg.repo.name,
-        releaseUrl,
-        settingsStore.enableInstallFromSource,
-      );
+      const result = await ipc.install(pkg.repo.html_url, releaseUrl, settingsStore.enableInstallFromSource);
 
       console.log(`[EXTENSION-DETAIL] Install result:`, result);
 
@@ -110,31 +135,36 @@ export const ExtensionDetail = observer(({ pkg, onClose }: ExtensionDetailProps)
         packageStore.setInstalled(pkg.repo.id, true);
         Component.Notifications.ok(
           <div>
-            <p><strong>Installation Complete!</strong></p>
+            <p>
+              <strong>Installation Complete!</strong>
+            </p>
             <p>Extension {pkg.repo.name} installed successfully.</p>
-            <p style={{ fontSize: "0.9em", opacity: 0.8 }}>Please restart Freelens to load the extension.</p>
-          </div>
+            <AfterInstallHint />
+          </div>,
         );
       } else {
         console.error(`[EXTENSION-DETAIL] Installation failed:`, result.error);
         packageStore.setInstalling(pkg.repo.id, false);
         Component.Notifications.error(
           <div>
-            <p><strong>Installation Failed</strong></p>
+            <p>
+              <strong>Installation Failed</strong>
+            </p>
             <p>{result.error}</p>
-          </div>
+          </div>,
         );
       }
     } catch (error) {
       console.error(`[EXTENSION-DETAIL] Installation error:`, error);
       packageStore.setInstalling(pkg.repo.id, false);
-      const errorMessage =
-        error instanceof Error ? error.message : "Installation failed";
+      const errorMessage = error instanceof Error ? error.message : "Installation failed";
       Component.Notifications.error(
         <div>
-          <p><strong>Installation Failed</strong></p>
+          <p>
+            <strong>Installation Failed</strong>
+          </p>
           <p>{errorMessage}</p>
-        </div>
+        </div>,
       );
     }
   };
@@ -148,18 +178,15 @@ export const ExtensionDetail = observer(({ pkg, onClose }: ExtensionDetailProps)
 
       Component.Notifications.info(
         <div>
-          <p><strong>Updating {pkg.repo.name}</strong></p>
+          <p>
+            <strong>Updating {pkg.repo.name}</strong>
+          </p>
           <p>Updating to {details?.latestRelease?.tagName || "latest version"}...</p>
           <p style={{ fontSize: "0.9em", opacity: 0.8 }}>This may take a few minutes.</p>
-        </div>
+        </div>,
       );
 
-      const result = await ipc.update(
-        pkg.repo.html_url,
-        pkg.repo.name,
-        releaseUrl,
-        settingsStore.enableInstallFromSource,
-      );
+      const result = await ipc.update(pkg.repo.html_url, releaseUrl, settingsStore.enableInstallFromSource);
 
       if (result.success) {
         // Update installed version
@@ -169,27 +196,34 @@ export const ExtensionDetail = observer(({ pkg, onClose }: ExtensionDetailProps)
 
         Component.Notifications.ok(
           <div>
-            <p><strong>Update Complete!</strong></p>
-            <p>Extension {pkg.repo.name} has been updated to {details?.latestRelease?.tagName || "latest version"}.</p>
-            <p style={{ fontSize: "0.9em", opacity: 0.8 }}>Please restart Freelens to load the updated extension.</p>
-          </div>
+            <p>
+              <strong>Update Complete!</strong>
+            </p>
+            <p>
+              Extension {pkg.repo.name} has been updated to {details?.latestRelease?.tagName || "latest version"}.
+            </p>
+            <AfterInstallHint />
+          </div>,
         );
       } else {
         Component.Notifications.error(
           <div>
-            <p><strong>Update Failed</strong></p>
+            <p>
+              <strong>Update Failed</strong>
+            </p>
             <p>{result.error}</p>
-          </div>
+          </div>,
         );
       }
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : "Update failed";
+      const errorMessage = error instanceof Error ? error.message : "Update failed";
       Component.Notifications.error(
         <div>
-          <p><strong>Update Failed</strong></p>
+          <p>
+            <strong>Update Failed</strong>
+          </p>
           <p>{errorMessage}</p>
-        </div>
+        </div>,
       );
     } finally {
       setIsUpdating(false);
@@ -205,9 +239,11 @@ export const ExtensionDetail = observer(({ pkg, onClose }: ExtensionDetailProps)
 
       Component.Notifications.info(
         <div>
-          <p><strong>Uninstalling {extensionName}</strong></p>
+          <p>
+            <strong>Uninstalling {extensionName}</strong>
+          </p>
           <p>Removing extension files...</p>
-        </div>
+        </div>,
       );
 
       const ipc = PackageManagerIpcRenderer.getInstance();
@@ -217,32 +253,40 @@ export const ExtensionDetail = observer(({ pkg, onClose }: ExtensionDetailProps)
         packageStore.setInstalled(pkg.repo.id, false);
         Component.Notifications.ok(
           <div>
-            <p><strong>Uninstallation Complete!</strong></p>
+            <p>
+              <strong>Uninstallation Complete!</strong>
+            </p>
             <p>Extension {extensionName} has been removed.</p>
-            <p style={{ fontSize: "0.9em", opacity: 0.8 }}>Please restart Freelens to complete the removal.</p>
-          </div>
+          </div>,
         );
       } else {
         Component.Notifications.error(
           <div>
-            <p><strong>Uninstallation Failed</strong></p>
+            <p>
+              <strong>Uninstallation Failed</strong>
+            </p>
             <p>{result.error}</p>
-          </div>
+          </div>,
         );
       }
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : "Uninstallation failed";
+      const errorMessage = error instanceof Error ? error.message : "Uninstallation failed";
       Component.Notifications.error(
         <div>
-          <p><strong>Uninstallation Failed</strong></p>
+          <p>
+            <strong>Uninstallation Failed</strong>
+          </p>
           <p>{errorMessage}</p>
-        </div>
+        </div>,
       );
     } finally {
       setIsUninstalling(false);
     }
   };
+
+  const tarballUrl = findTarballUrl(details);
+  const freelensRange = details?.packageJson?.engines?.freelens;
+  const compatible = freelensRange ? isCompatibleWithFreelens(freelensRange, Common.App.version) : undefined;
 
   return (
     <div
@@ -259,12 +303,9 @@ export const ExtensionDetail = observer(({ pkg, onClose }: ExtensionDetailProps)
         zIndex: 1000,
       }}
     >
-      <div className="flex align-center" style={{ marginBottom: "20px" }}>
+      <div style={{ display: "flex", alignItems: "center", marginBottom: "20px" }}>
         <h2 style={{ flex: 1, margin: 0 }}>{pkg.repo.name}</h2>
-        <Component.Button
-          plain
-          onClick={onClose}
-        >
+        <Component.Button plain onClick={onClose}>
           ✕
         </Component.Button>
       </div>
@@ -343,8 +384,7 @@ export const ExtensionDetail = observer(({ pkg, onClose }: ExtensionDetailProps)
                 </div>
               )}
               <div style={{ marginBottom: "8px" }}>
-                <strong>Last Updated:</strong>{" "}
-                {new Date(pkg.repo.updated_at).toLocaleDateString()}
+                <strong>Last Updated:</strong> {new Date(pkg.repo.updated_at).toLocaleDateString()}
               </div>
               {details?.topics && details.topics.length > 0 && (
                 <div style={{ marginBottom: "8px" }}>
@@ -374,7 +414,8 @@ export const ExtensionDetail = observer(({ pkg, onClose }: ExtensionDetailProps)
               <h3>Latest Release</h3>
               <div style={{ color: "var(--textColorSecondary)", fontSize: "0.9em" }}>
                 <div style={{ marginBottom: "8px" }}>
-                  <strong>{details.latestRelease.tagName}</strong> • {new Date(details.latestRelease.publishedAt).toLocaleDateString()}
+                  <strong>{details.latestRelease.tagName}</strong> •{" "}
+                  {new Date(details.latestRelease.publishedAt).toLocaleDateString()}
                 </div>
                 {details.latestRelease.assets && details.latestRelease.assets.length > 0 && (
                   <div style={{ marginTop: "8px" }}>
@@ -388,8 +429,8 @@ export const ExtensionDetail = observer(({ pkg, onClose }: ExtensionDetailProps)
                           style={{ color: "var(--colorInfo)" }}
                         >
                           {asset.name}
-                        </a>
-                        {" "}({(asset.size / 1024).toFixed(0)} KB)
+                        </a>{" "}
+                        ({(asset.size / 1024).toFixed(0)} KB)
                       </div>
                     ))}
                   </div>
@@ -400,28 +441,47 @@ export const ExtensionDetail = observer(({ pkg, onClose }: ExtensionDetailProps)
         </>
       )}
 
+      {compatible === false && (
+        <div
+          style={{
+            marginTop: "20px",
+            padding: "10px",
+            border: "1px solid var(--colorWarning)",
+            borderRadius: "4px",
+            color: "var(--colorWarning)",
+            fontSize: "0.9em",
+          }}
+        >
+          The published version is built for Freelens {freelensRange}, and this is Freelens {Common.App.version}.
+          Freelens will not load it until the extension publishes a release for this version.
+        </div>
+      )}
+
       <div style={{ marginTop: "30px" }}>
         {pkg.isInstalled ? (
-          <div className="flex column" style={{ gap: "10px" }}>
-            {installedVersion && details?.latestRelease?.tagName &&
-             isUpdateAvailable(installedVersion, details.latestRelease.tagName) ? (
+          <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+            {installedVersion &&
+            details?.latestRelease?.tagName &&
+            isUpdateAvailable(installedVersion, details.latestRelease.tagName) ? (
               <>
-                <div style={{
-                  padding: "10px",
-                  backgroundColor: "var(--colorInfo)",
-                  borderRadius: "4px",
-                  color: "white",
-                  textAlign: "center",
-                  fontSize: "0.9em",
-                  marginBottom: "5px"
-                }}>
+                <div
+                  style={{
+                    padding: "10px",
+                    backgroundColor: "var(--colorInfo)",
+                    borderRadius: "4px",
+                    color: "white",
+                    textAlign: "center",
+                    fontSize: "0.9em",
+                    marginBottom: "5px",
+                  }}
+                >
                   Update Available: {installedVersion} → {details.latestRelease.tagName}
                 </div>
-                {details.latestRelease?.assets?.[0]?.downloadUrl ? (
+                {tarballUrl ? (
                   <Component.Button
                     primary
                     label={isUpdating ? "Updating..." : `Update to ${details.latestRelease.tagName}`}
-                    onClick={() => handleUpdate(details.latestRelease.assets[0].downloadUrl)}
+                    onClick={() => handleUpdate(tarballUrl)}
                     waiting={isUpdating}
                     disabled={isUpdating || isUninstalling}
                   />
@@ -449,13 +509,13 @@ export const ExtensionDetail = observer(({ pkg, onClose }: ExtensionDetailProps)
             />
           </div>
         ) : (
-          <div className="flex column" style={{ gap: "10px" }}>
-            {details?.latestRelease?.assets?.[0]?.downloadUrl ? (
+          <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+            {tarballUrl ? (
               <>
                 <Component.Button
                   primary
-                  label={pkg.isInstalling ? "Installing..." : `Install Latest (${details.latestRelease.tagName})`}
-                  onClick={() => handleInstall(details.latestRelease.assets[0].downloadUrl)}
+                  label={pkg.isInstalling ? "Installing..." : `Install Latest (${details?.latestRelease?.tagName})`}
+                  onClick={() => handleInstall(tarballUrl)}
                   waiting={pkg.isInstalling}
                   disabled={pkg.isInstalling}
                 />
@@ -491,7 +551,8 @@ export const ExtensionDetail = observer(({ pkg, onClose }: ExtensionDetailProps)
 
       <div style={{ marginTop: "20px", padding: "10px", backgroundColor: "var(--halfGray)", borderRadius: "4px" }}>
         <p style={{ margin: 0, fontSize: "0.85em", color: "var(--textColorSecondary)" }}>
-          After installing or uninstalling, restart Freelens to apply changes.
+          Freelens picks up installs and removals by itself. A newly installed extension may need to be enabled on the
+          Extensions page.
         </p>
       </div>
     </div>

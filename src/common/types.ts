@@ -103,11 +103,6 @@ export interface FreelensExtensionMetadata {
   freelens?: string;
 }
 
-export interface InstalledExtension {
-  name: string;
-  version: string;
-}
-
 export interface ExtensionPackage {
   repo: GitHubRepo;
   metadata?: FreelensExtensionMetadata;
@@ -124,4 +119,19 @@ export interface SearchParams {
 export interface SearchResult {
   items: GitHubRepo[];
   total_count: number;
+}
+
+/** What the main process answers to install, update and uninstall. */
+export interface InstallResult {
+  success: boolean;
+  error?: string;
+  /** The extension's package name, once it is known. */
+  name?: string;
+  /** Whether a `.sha256` sidecar of the release vouched for the download. */
+  checksumVerified?: boolean;
+}
+
+export interface InstalledExtensionInfo {
+  name: string;
+  version: string;
 }

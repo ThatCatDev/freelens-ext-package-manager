@@ -8,7 +8,13 @@
       "@semantic-release/npm",
       {
         "npmPublish": false,
-        "tarballDir": "dist"
+        "tarballDir": "release"
+      }
+    ],
+    [
+      "@semantic-release/exec",
+      {
+        "prepareCmd": "cd release && for f in *.tgz; do sha256sum \"$f\" > \"$f.sha256\"; done"
       }
     ],
     [
@@ -21,7 +27,7 @@
     [
       "@semantic-release/github",
       {
-        "assets": ["dist/*.tgz"]
+        "assets": ["release/*.tgz", "release/*.tgz.sha256"]
       }
     ]
   ]

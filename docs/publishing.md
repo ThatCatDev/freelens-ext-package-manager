@@ -5,6 +5,7 @@ This guide explains how to get your Freelens extension listed in the package man
 ## Quick Start
 
 Your extension will be **automatically discovered** if your GitHub repository name contains both:
+
 - `freelens` (case-insensitive)
 - `ext` (case-insensitive)
 
@@ -17,12 +18,14 @@ The registry scans GitHub every 5 minutes and automatically indexes matching rep
 Your GitHub repository name must contain **both** `freelens` and `ext`:
 
 **Valid names:**
+
 - `freelens-ext-kubernetes`
 - `my-freelens-ext`
 - `awesome-ext-for-freelens`
 - `freelens-metrics-ext`
 
 **Invalid names:**
+
 - `my-freelens-plugin` ❌ (missing "ext")
 - `kubernetes-ext` ❌ (missing "freelens")
 
@@ -55,10 +58,15 @@ Include these fields for better display in the package manager:
     "email": "your.email@example.com"
   },
   "engines": {
-    "freelens": "^1.6.0"
+    "freelens": "^2.0.0"
   }
 }
 ```
+
+Freelens 2 refuses an extension whose `engines.freelens` range does not admit the running version, so an extension
+published for `^1.x` does not load there and the package manager warns about it. See the
+[migration guide](https://github.com/freelensapp/freelens/blob/main/docs/extensions/migrating-from-v1.md) for porting
+a v1 extension.
 
 ## Publishing Options
 
@@ -70,6 +78,7 @@ Include these fields for better display in the package manager:
 4. Your extension appears in the package manager!
 
 **No action needed** - the registry automatically:
+
 - Scans GitHub for repositories matching the naming pattern
 - Fetches your repository metadata
 - Extracts information from your `package.json`
@@ -87,6 +96,7 @@ curl -X POST https://freelens-registry-api.workers.dev/register \
 ```
 
 The API validates:
+
 - Repository exists on GitHub
 - Name contains both "freelens" and "ext"
 - Returns immediate confirmation
@@ -100,11 +110,13 @@ To provide downloadable packages for users:
 ### 1. Build Your Extension
 
 ```bash
-pnpm build:production
+pnpm build
 pnpm pack
+sha256sum yourname-1.0.0.tgz > yourname-1.0.0.tgz.sha256
 ```
 
-This creates a `yourname-{version}.tgz` file.
+This creates a `yourname-{version}.tgz` file and its checksum. Attach both to the release: the package manager and
+Freelens itself check the download against the `.tgz.sha256` sidecar.
 
 ### 2. Create a Git Tag
 
@@ -116,19 +128,21 @@ git push origin v1.0.0
 ### 3. Create GitHub Release
 
 **Via GitHub CLI:**
+
 ```bash
 gh release create v1.0.0 \
   --title "v1.0.0" \
   --notes "Release notes here" \
-  yourname-1.0.0.tgz
+  yourname-1.0.0.tgz yourname-1.0.0.tgz.sha256
 ```
 
 **Via GitHub Web UI:**
+
 1. Go to your repository's Releases page
 2. Click "Draft a new release"
 3. Select your tag (v1.0.0)
 4. Add release notes
-5. Attach the `.tgz` file
+5. Attach the `.tgz` file and its `.tgz.sha256` checksum
 6. Click "Publish release"
 
 ### 4. Automated Releases (Recommended)
@@ -136,6 +150,7 @@ gh release create v1.0.0 \
 Use semantic-release to automate versioning and releases:
 
 **.releaserc.json:**
+
 ```json
 {
   "branches": ["main"],
@@ -147,7 +162,13 @@ Use semantic-release to automate versioning and releases:
       "@semantic-release/npm",
       {
         "npmPublish": false,
-        "tarballDir": "dist"
+        "tarballDir": "release"
+      }
+    ],
+    [
+      "@semantic-release/exec",
+      {
+        "prepareCmd": "cd release && for f in *.tgz; do sha256sum \"$f\" > \"$f.sha256\"; done"
       }
     ],
     [
@@ -160,27 +181,21 @@ Use semantic-release to automate versioning and releases:
     [
       "@semantic-release/github",
       {
-        "assets": ["dist/*.tgz"]
+        "assets": ["release/*.tgz", "release/*.tgz.sha256"]
       }
     ]
   ]
 }
 ```
 
-**package.json scripts:**
-```json
-{
-  "scripts": {
-    "prepublishOnly": "pnpm build:production"
-  }
-}
-```
+Run `pnpm build` in CI before `semantic-release`, so that the packed tarball contains the build.
 
 ## What Gets Indexed
 
 The package registry collects:
 
 ### Repository Information
+
 - Name, description, homepage
 - Stars, forks, language
 - Topics/tags
@@ -189,6 +204,7 @@ The package registry collects:
 - Created/updated/pushed timestamps
 
 ### Package Metadata
+
 - Full `package.json` contents
 - All releases and tags
 - Version history
@@ -219,6 +235,7 @@ The package registry collects:
 ## Best Practices
 
 ### 1. Repository Setup
+
 - ✅ Use a descriptive repository name
 - ✅ Add a clear description in GitHub repo settings
 - ✅ Include topics: `freelens`, `extension`, `kubernetes`
@@ -226,18 +243,21 @@ The package registry collects:
 - ✅ Include a LICENSE file
 
 ### 2. Package Quality
+
 - ✅ Follow semantic versioning (1.0.0, 1.1.0, 2.0.0)
 - ✅ Include release notes for each version
 - ✅ Test extensions before releasing
 - ✅ Keep `package.json` fields up to date
 
 ### 3. Distribution
+
 - ✅ Always attach `.tgz` files to GitHub releases
-- ✅ Use `build:production` for release builds
+- ✅ Publish a `.tgz.sha256` checksum next to every tarball
 - ✅ Include all required files in the tarball
 - ✅ Verify tarball contents before publishing
 
 ### 4. Documentation
+
 - ✅ Document installation steps
 - ✅ Include screenshots or demos
 - ✅ List features and requirements
@@ -248,6 +268,7 @@ The package registry collects:
 ### Extension Not Appearing
 
 **Check repository name:**
+
 ```bash
 # Must contain BOTH "freelens" AND "ext"
 echo "freelens-ext-myname"  # ✅ Valid
@@ -255,21 +276,25 @@ echo "freelens-plugin"      # ❌ Invalid
 ```
 
 **Wait for automatic scan:**
+
 - Scans run every 5 minutes
 - Check back after 10 minutes
 
 **Verify repository is public:**
+
 - Private repositories are not indexed
 - Make repository public in GitHub settings
 
 ### Manual Registration Failed
 
 **Common errors:**
+
 - Repository doesn't exist or is private
 - Name doesn't contain both "freelens" and "ext"
 - Network or API issues
 
 **Solution:**
+
 ```bash
 # Verify repository is accessible
 curl https://api.github.com/repos/yourusername/freelens-ext-yourname
@@ -283,14 +308,16 @@ curl -X POST https://freelens-registry-api.workers.dev/register \
 ### Releases Not Showing
 
 **Check release settings:**
+
 - Release must be published (not draft)
 - Avoid marking as pre-release unless testing
 - Ensure `.tgz` file is attached to release asset
 
 **Verify tarball:**
+
 ```bash
 tar -tzf yourname-1.0.0.tgz
-# Should show: package.json, out/, README.md, etc.
+# Should show: package/package.json, package/dist/main.js, package/dist/renderer.js, etc.
 ```
 
 ## Registry API
@@ -338,7 +365,7 @@ cd freelens-ext-myname
 # ... develop your extension ...
 
 # 3. Setup semantic-release
-npm install -D semantic-release @semantic-release/github
+npm install -D semantic-release @semantic-release/github @semantic-release/exec
 # ... add .releaserc.json ...
 
 # 4. Make initial commit with conventional format
@@ -352,9 +379,10 @@ git push origin main
 # ... CI creates release automatically ...
 
 # 7. Or create release manually
-pnpm build:production
+pnpm build
 pnpm pack
-gh release create v1.0.0 --generate-notes freelens-ext-myname-1.0.0.tgz
+sha256sum freelens-ext-myname-1.0.0.tgz > freelens-ext-myname-1.0.0.tgz.sha256
+gh release create v1.0.0 --generate-notes freelens-ext-myname-1.0.0.tgz freelens-ext-myname-1.0.0.tgz.sha256
 
 # 8. Wait for indexing or register manually
 curl -X POST https://freelens-registry-api.workers.dev/register \

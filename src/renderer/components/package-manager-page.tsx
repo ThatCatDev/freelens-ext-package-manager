@@ -1,9 +1,10 @@
-import { useState, useEffect } from "react";
-import { observer } from "mobx-react";
 import { Renderer } from "@freelensapp/extensions";
+import { observer } from "mobx-react";
+import { useEffect, useState } from "react";
 import { packageStore } from "../../common/package-store";
-import { ExtensionDetail } from "./extension-detail";
 import { PackageManagerIpcRenderer } from "../index";
+import { ExtensionDetail } from "./extension-detail";
+
 import type { SearchResult } from "../../common/types";
 
 const { Component } = Renderer;
@@ -67,8 +68,7 @@ export const PackageManagerPage = observer(() => {
         packageStore.setSearchResults(result, installedExtensions);
         setHasLoaded(true);
       } catch (error) {
-        const errorMessage =
-          error instanceof Error ? error.message : "Failed to load extensions";
+        const errorMessage = error instanceof Error ? error.message : "Failed to load extensions";
         packageStore.setSearchError(errorMessage);
         setHasLoaded(true);
       } finally {
@@ -82,10 +82,10 @@ export const PackageManagerPage = observer(() => {
   }, [hasLoaded]);
 
   return (
-    <div className="PackageManager flex column" style={{ padding: "20px", gap: "20px" }}>
+    <div className="PackageManager" style={{ display: "flex", flexDirection: "column", padding: "20px", gap: "20px" }}>
       <h2>Freelens Extension Manager</h2>
 
-      <div className="search-section flex column" style={{ gap: "10px" }}>
+      <div className="search-section" style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
         <Component.Input
           theme="round-black"
           placeholder="Filter extensions... (e.g., flux, ai, k-menu)"
@@ -95,14 +95,13 @@ export const PackageManagerPage = observer(() => {
         />
 
         {packageStore.searchError && (
-          <div style={{ color: "var(--colorError)" }}>
-            Error: {packageStore.searchError}
-          </div>
+          <div style={{ color: "var(--colorError)" }}>Error: {packageStore.searchError}</div>
         )}
 
         <div style={{ color: "var(--textColorSecondary)", fontSize: "0.9em" }}>
           {packageStore.isSearching && "Loading extensions..."}
-          {!packageStore.isSearching && packageStore.packages.length > 0 &&
+          {!packageStore.isSearching &&
+            packageStore.packages.length > 0 &&
             `Showing ${packageStore.packages.length} of ${packageStore.totalCount} extension${packageStore.totalCount !== 1 ? "s" : ""}`}
         </div>
       </div>
@@ -115,55 +114,56 @@ export const PackageManagerPage = observer(() => {
 
       {!packageStore.isSearching && packageStore.packages.length > 0 && (
         <>
-          <div className="extensions-list flex column" style={{ gap: "15px" }}>
+          <div className="extensions-list" style={{ display: "flex", flexDirection: "column", gap: "15px" }}>
             {packageStore.paginatedPackages.map((pkg) => (
-            <div
-              key={pkg.repo.id}
-              className="extension-item"
-              style={{
-                border: "1px solid var(--borderColor)",
-                borderRadius: "4px",
-                padding: "15px",
-                cursor: "pointer",
-              }}
-              onClick={() => packageStore.setSelectedPackage(pkg)}
-            >
-              <div className="flex gaps align-center">
-                <img
-                  src={pkg.repo.owner.avatar_url}
-                  alt={pkg.repo.owner.login}
-                  style={{ width: "40px", height: "40px", borderRadius: "50%" }}
-                />
-                <div className="flex column" style={{ flex: 1 }}>
-                  <div style={{ fontWeight: "bold" }}>
-                    {pkg.repo.name}
-                  </div>
-                  <div style={{ color: "var(--textColorSecondary)", fontSize: "0.9em" }}>
-                    {pkg.repo.description || "No description"}
-                  </div>
-                  <div style={{ color: "var(--textColorSecondary)", fontSize: "0.85em", marginTop: "5px" }}>
-                    ⭐ {pkg.repo.stargazers_count} • Updated{" "}
-                    {new Date(pkg.repo.updated_at).toLocaleDateString()}
-                  </div>
-                </div>
-                <div>
-                  {pkg.isInstalled ? (
-                    <div style={{ color: "var(--textColorSuccess)", fontSize: "0.9em" }}>
-                      ✓ Installed
-                    </div>
-                  ) : (
+              <div
+                key={pkg.repo.id}
+                className="extension-item"
+                style={{
+                  border: "1px solid var(--borderColor)",
+                  borderRadius: "4px",
+                  padding: "15px",
+                  cursor: "pointer",
+                }}
+                onClick={() => packageStore.setSelectedPackage(pkg)}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                  <img
+                    src={pkg.repo.owner.avatar_url}
+                    alt={pkg.repo.owner.login}
+                    style={{ width: "40px", height: "40px", borderRadius: "50%" }}
+                  />
+                  <div style={{ display: "flex", flexDirection: "column", flex: 1 }}>
+                    <div style={{ fontWeight: "bold" }}>{pkg.repo.name}</div>
                     <div style={{ color: "var(--textColorSecondary)", fontSize: "0.9em" }}>
-                      Click for details
+                      {pkg.repo.description || "No description"}
                     </div>
-                  )}
+                    <div style={{ color: "var(--textColorSecondary)", fontSize: "0.85em", marginTop: "5px" }}>
+                      ⭐ {pkg.repo.stargazers_count} • Updated {new Date(pkg.repo.updated_at).toLocaleDateString()}
+                    </div>
+                  </div>
+                  <div>
+                    {pkg.isInstalled ? (
+                      <div style={{ color: "var(--textColorSuccess)", fontSize: "0.9em" }}>✓ Installed</div>
+                    ) : (
+                      <div style={{ color: "var(--textColorSecondary)", fontSize: "0.9em" }}>Click for details</div>
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
             ))}
           </div>
 
           {packageStore.totalPages > 1 && (
-            <div className="flex align-center justify-center" style={{ gap: "10px", marginTop: "20px" }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: "10px",
+                marginTop: "20px",
+              }}
+            >
               <Component.Button
                 plain
                 label="Previous"
@@ -193,10 +193,7 @@ export const PackageManagerPage = observer(() => {
       )}
 
       {packageStore.selectedPackage && (
-        <ExtensionDetail
-          pkg={packageStore.selectedPackage}
-          onClose={() => packageStore.setSelectedPackage(null)}
-        />
+        <ExtensionDetail pkg={packageStore.selectedPackage} onClose={() => packageStore.setSelectedPackage(null)} />
       )}
     </div>
   );
