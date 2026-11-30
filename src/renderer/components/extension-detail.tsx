@@ -2,6 +2,7 @@ import { Common, Renderer } from "@freelensapp/extensions";
 import { observer } from "mobx-react";
 import { useEffect, useState } from "react";
 import { isCompatibleWithFreelens } from "../../common/freelens-compatibility";
+import { fetchLatestRelease, withLiveRelease } from "../../common/latest-release";
 import { packageStore } from "../../common/package-store";
 import { SettingsStore } from "../../common/settings-store";
 import { isUpdateAvailable } from "../../common/version-compare";
@@ -54,11 +55,16 @@ export const ExtensionDetail = observer(({ pkg, onClose }: ExtensionDetailProps)
       setIsLoading(true);
       try {
         const packageRepoDetailUrl = `https://raw.githubusercontent.com/ThatCatDev/package-repo/main/packages/${pkg.repo.name}.json`;
-        const response = await fetch(packageRepoDetailUrl);
+        // The index lags behind releases (it is rebuilt by a scheduled workflow), so the latest release is also
+        // asked of GitHub directly. "no-cache" revalidates the index instead of reusing Chromium's cached copy.
+        const [response, live] = await Promise.all([
+          fetch(packageRepoDetailUrl, { cache: "no-cache" }),
+          fetchLatestRelease(pkg.repo.full_name),
+        ]);
 
         if (response.ok) {
-          const result = await response.json();
-          setDetails(result);
+          const result: PackageRepoDetail = await response.json();
+          setDetails(withLiveRelease(result, live));
         }
       } catch (error) {
         console.error("[EXTENSION-DETAIL] Failed to load package details:", error);
